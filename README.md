@@ -63,9 +63,6 @@ truncate -s 256M "$MMOZZER/out/SBSA_FLASH1.fd"
 cd "$MMOZZER/edk2" && set +u && source edksetup.sh BaseTools && cd "$WORKSPACE"
 
 build -a AARCH64 -t GCC -b DEBUG -n "$(nproc)" -p Applications/Apps.dsc
-
-mkdir -p "$MMOZZER/out/esp"
-cp "$WORKSPACE/Build/Apps/DEBUG_GCC/AARCH64/*.efi" "$MMOZZER/out/esp/"
 ```
 
 # libafl-qemu (now unused)
@@ -102,8 +99,8 @@ MM_BOOT_ONLY=1 ../target/release/mm_fuzz \
   -L ../target/release/qemu-libafl-bridge/pc-bios \
   -icount shift=auto,align=off,sleep=off \
   -machine sbsa-ref -m 512 -smp 1 \
-  -drive if=pflash,format=raw,file=/home/ivanl/Documents/labs/Diplom/stand/REMOTE/MMozzer/out/SBSA_FLASH0.fd \
-  -drive if=pflash,format=raw,file=/home/ivanl/Documents/labs/Diplom/stand/REMOTE/MMozzer/out/SBSA_FLASH1.fd \
+  -drive if=pflash,format=raw,file="$MMOZZER/out/SBSA_FLASH0.fd" \
+  -drive if=pflash,format=raw,file="$MMOZZER/out/SBSA_FLASH1.fd" \
   -drive if=none,id=esp,format=raw,file=esp.img \
   -device ide-hd,drive=esp,bus=ide.0 \
   -drive if=none,format=qcow2,file=dummy.qcow2 \
