@@ -249,43 +249,6 @@ fn main() {
         // exits and we go straight to START_VIRT.
         let qemu = emu.qemu();
 
-        // ---- Interactive boot (no fuzzing) -------------------------------------
-        // MM_BOOT_ONLY=1: run the firmware through libafl-qemu but never snapshot
-        // or fuzz. We just consume the MM_CALIBRATE backdoor sync-exits (so boot
-        // proceeds) and otherwise let QEMU run freely - once UEFI reaches the
-        // Shell there are no more sync-exits, so qemu.run() keeps the vcpu alive
-        // and the serial console is fully interactive. Point a -serial at a pty or
-        // mon:stdio for a console (or at a file just to watch the boot log).
-        if env::var("MM_BOOT_ONLY").is_ok() {
-            eprintln!("MM_BOOT_ONLY: booting to console, no fuzzing (Ctrl-A x / kill to quit)");
-            loop {
-                match unsafe { qemu.run() } {
-                    Ok(QemuExitReason::SyncExit) => {
-                        let cmd = qemu.read_reg(Regs::X0).unwrap_or(0) as u64;
-                        let a1  = qemu.read_reg(Regs::X1).unwrap_or(0) as u64;
-                        if cmd == CMD_LOAD_POST {
-                            let g = read_guid(qemu, a1 as GuestAddr);
-                            println!("MODLOAD: loaded {}", guid_str(&g));
-                        } else if cmd == CMD_CRASH {
-                            let far = qemu.read_reg(Regs::X2).unwrap_or(0) as u64;
-                            println!("MM_BOOT_ONLY: CRASH pc={a1:#x} fault_addr={far:#x}");
-                        }
-                        // Pass through LOAD_PRE / START_VIRT / CRASH / etc. and keep booting.
-                    }
-                    Ok(QemuExitReason::End(r)) => {
-                        println!("MM_BOOT_ONLY: guest ended: {r:?}");
-                        break;
-                    }
-                    Ok(_) => { /* breakpoint/timeout: keep running */ }
-                    Err(e) => {
-                        eprintln!("MM_BOOT_ONLY: qemu.run error: {e:?}");
-                        break;
-                    }
-                }
-            }
-            return Ok(());
-        }
-
         let boot_to: i64 = env::var("MODLOAD_TIMEOUT")
             .ok()
             .and_then(|s| s.parse().ok())
@@ -300,6 +263,118 @@ fn main() {
         let mut in_entry = false;
         let mut idle = 0u32;
         let mut reported_loaded: Vec<[u8; 16]> = Vec::new(); // dedup across replay passes
+
+        // ---- Interactive boot (no fuzzing) -------------------------------------
+        // MM_BOOT_ONLY=1: boot the firmware through libafl-qemu to the UEFI Shell
+        // without fuzzing. Same module skip&replay as the discovery phase (snapshot
+        // at the first module; a module that hangs/crashes in its entry is recorded,
+        // root-restored and the dispatch replayed skipping it), so boot-crashing
+        // modules no longer stall the console. After dispatch we drop the per-module
+        // timeout and let QEMU run free - the serial console is interactive.
+        // Point a -serial at mon:stdio or pty (use an ESP WITHOUT the harness).
+        if env::var("MM_BOOT_ONLY").is_ok() {
+            eprintln!("MM_BOOT_ONLY: boot to console, no fuzzing; hanging/crashing modules are skipped (Ctrl-A x to quit)");
+            let mut dispatch_done = false;
+            loop {
+                if !dispatch_done {
+                    set_timer(boot_to);
+                }
+                let exit = unsafe { qemu.run() };
+                set_timer(0);
+                match exit {
+                    Ok(QemuExitReason::SyncExit) => {
+                        let cmd = qemu.read_reg(Regs::X0).unwrap_or(0) as u64;
+                        let a1 = qemu.read_reg(Regs::X1).unwrap_or(0) as u64;
+                        let a2 = qemu.read_reg(Regs::X2).unwrap_or(0) as u64;
+                        match cmd {
+                            CMD_LOAD_PRE => {
+                                let cur_skip_addr = a1 as GuestAddr;
+                                cur_guid = read_guid(qemu, a2 as GuestAddr);
+                                if root_snap.is_none() {
+                                    root_snap = Some(qemu.create_fast_snapshot_filter(true, &snapshot_dev_filter()));
+                                    root_skip_addr = cur_skip_addr;
+                                    root_guid = cur_guid;
+                                }
+                                if skip_set.iter().any(|g| g == &cur_guid) {
+                                    // Known-bad module: poke its skip flag. Its entry
+                                    // won't run, so we are NOT "in entry" - otherwise a
+                                    // later UEFI-boot timeout looks like a hang.
+                                    let _ = qemu.write_mem(cur_skip_addr, &1u64.to_le_bytes());
+                                    in_entry = false;
+                                } else {
+                                    in_entry = true;
+                                }
+                            }
+                            CMD_LOAD_POST => {
+                                in_entry = false;
+                                let g = read_guid(qemu, a1 as GuestAddr);
+                                if !reported_loaded.iter().any(|x| x == &g) {
+                                    reported_loaded.push(g);
+                                    println!("MODLOAD: loaded {}", guid_str(&g));
+                                }
+                            }
+                            CMD_CRASH if in_entry => {
+                                if skip_set.iter().any(|g| g == &cur_guid) {
+                                    eprintln!("MM_BOOT_ONLY: {} still crashes after skip - aborting", guid_str(&cur_guid));
+                                    process::exit(1);
+                                }
+                                println!("MODLOAD: CRASH {} pc={a1:#x} -> skip & replay", guid_str(&cur_guid));
+                                skip_set.push(cur_guid);
+                                let r = root_snap.expect("crash before any snapshot");
+                                unsafe { qemu.restore_fast_snapshot(r) };
+                                cur_guid = root_guid;
+                                in_entry = true;
+                                let v: u64 = if skip_set.iter().any(|g| g == &root_guid) { 1 } else { 0 };
+                                let _ = qemu.write_mem(root_skip_addr, &v.to_le_bytes());
+                            }
+                            CMD_CRASH => {
+                                // Fault outside a module entry (e.g. a handler at runtime).
+                                println!("MM_BOOT_ONLY: CRASH pc={a1:#x} fault_addr={a2:#x}");
+                            }
+                            _ => {
+                                // START_VIRT or anything else: dispatch is over,
+                                // stop skipping and run free to the console.
+                                dispatch_done = true;
+                            }
+                        }
+                    }
+                    Ok(QemuExitReason::Timeout) => {
+                        if in_entry {
+                            if skip_set.iter().any(|g| g == &cur_guid) {
+                                eprintln!("MM_BOOT_ONLY: {} still hangs after skip - aborting", guid_str(&cur_guid));
+                                process::exit(1);
+                            }
+                            println!("MODLOAD: HANG {} -> skip & replay", guid_str(&cur_guid));
+                            skip_set.push(cur_guid);
+                            let r = root_snap.expect("timeout before any snapshot");
+                            unsafe { qemu.restore_fast_snapshot(r) };
+                            cur_guid = root_guid;
+                            in_entry = true;
+                            let v: u64 = if skip_set.iter().any(|g| g == &root_guid) { 1 } else { 0 };
+                            let _ = qemu.write_mem(root_skip_addr, &v.to_le_bytes());
+                        } else {
+                            // No module entry in flight for boot_to seconds: dispatch
+                            // is finished and UEFI is running. Drop the timeout and
+                            // run free to the interactive console.
+                            if !dispatch_done {
+                                println!("MM_BOOT_ONLY: dispatch done - console is up, running free");
+                            }
+                            dispatch_done = true;
+                        }
+                    }
+                    Ok(QemuExitReason::End(r)) => {
+                        println!("MM_BOOT_ONLY: guest ended: {r:?}");
+                        break;
+                    }
+                    Ok(_) => { /* breakpoint etc.: keep running */ }
+                    Err(e) => {
+                        eprintln!("MM_BOOT_ONLY: qemu.run error: {e:?}");
+                        break;
+                    }
+                }
+            }
+            return Ok(());
+        }
 
         let (payload_addr, cap): (GuestAddr, usize) = loop {
             set_timer(boot_to);
