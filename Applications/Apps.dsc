@@ -33,3 +33,4 @@
 [Components]
   Applications/VarTest/VarTest.inf
   Applications/MmFuzzHarnessLq/MmFuzzHarnessLq.inf
+  Applications/MmSend/MmSend.inf
