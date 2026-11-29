@@ -1,11 +1,10 @@
 /** @file
   MmSend - send an arbitrary MM_COMMUNICATE (SMC) request from the NS world.
 
-  Built to mirror the fuzz harness (MmFuzzHarnessLq) EXACTLY, so a crash/corpus
-  input produced by the fuzzer can be replayed by hand, byte-for-byte:
-    - same handler GUID (BackdoorMm by default);
-    - MessageLength fixed to COMM_PAYLOAD_SIZE (the harness' FUZZ_PAYLOAD);
-    - the payload bytes placed at Data[0..], zero-padded to COMM_PAYLOAD_SIZE.
+  Lets you replay a fuzzer input / send an arbitrary request by hand:
+    - handler GUID (BackdoorMm by default);
+    - the message is EXACTLY the payload bytes - MessageLength and the buffer
+      are sized to the payload, no padding. A 20-byte file => CommBufferSize 20.
   A fuzzer input file IS exactly those Data[] bytes.
 
   Usage (from the UEFI Shell):
@@ -30,12 +29,7 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 
-//
-// Keep in sync with MmFuzzHarnessLq.c (FUZZ_PAYLOAD). The handler always sees a
-// 0x1000-byte CommBuffer; the payload file fills the front, the rest is zero.
-//
-#define COMM_PAYLOAD_SIZE  0x1000
-#define MM_HDR_SIZE        (OFFSET_OF (EFI_MM_COMMUNICATE_HEADER, Data))
+#define MM_HDR_SIZE  (OFFSET_OF (EFI_MM_COMMUNICATE_HEADER, Data))
 
 // Defaults used when an argument is omitted.
 STATIC CONST EFI_GUID  mDefaultGuid = {
@@ -195,10 +189,10 @@ UefiMain (
   }
 
   //
-  // Build the comm buffer in the harness format: header + 0x1000 zero-padded
-  // Data, MessageLength fixed to 0x1000, payload copied into the front.
+  // Build the comm buffer sized EXACTLY to the payload: header + PayloadLen,
+  // MessageLength = PayloadLen. No padding - CommBufferSize == PayloadLen.
   //
-  Buf = AllocateZeroPool (MM_HDR_SIZE + COMM_PAYLOAD_SIZE);
+  Buf = AllocateZeroPool (MM_HDR_SIZE + PayloadLen);
   if (Buf == NULL) {
     Status = EFI_OUT_OF_RESOURCES;
     goto Done;
@@ -206,26 +200,28 @@ UefiMain (
 
   Hdr = (EFI_MM_COMMUNICATE_HEADER *)Buf;
   CopyGuid (&Hdr->HeaderGuid, &Guid);
-  Hdr->MessageLength = COMM_PAYLOAD_SIZE;
+  Hdr->MessageLength = PayloadLen;
   Data               = Buf + MM_HDR_SIZE;
-  CopyLen            = (PayloadLen < COMM_PAYLOAD_SIZE) ? PayloadLen : COMM_PAYLOAD_SIZE;
+  CopyLen            = PayloadLen;
   CopyMem (Data, Payload, CopyLen);
-  CommSize = MM_HDR_SIZE + COMM_PAYLOAD_SIZE;
+  CommSize = MM_HDR_SIZE + PayloadLen;
 
   Print (
-    L"MmSend: GUID=%g%s  MsgLen=0x%x  copied=0x%x\n",
+    L"MmSend: GUID=%g%s  MsgLen=0x%x\n",
     &Guid,
     HaveGuid ? L"" : L" (default)",
-    (UINT32)COMM_PAYLOAD_SIZE,
-    (UINT32)CopyLen
+    (UINT32)PayloadLen
     );
   Print (L"MmSend: request Data[0..%u]: ", (UINT32)(CopyLen < 16 ? CopyLen : 16));
   HexDump (Data, CopyLen < 16 ? CopyLen : 16);
 
   Status = MmComm->Communicate (MmComm, Buf, Buf, &CommSize);
   Print (L"MmSend: Communicate -> %r\n", Status);
-  Print (L"MmSend: response Data[0..32]:\n");
-  HexDump (Data, 32);
+  {
+    UINTN  DumpLen = (PayloadLen < 64) ? PayloadLen : 64;
+    Print (L"MmSend: response Data[0..%u]:\n", (UINT32)DumpLen);
+    HexDump (Data, DumpLen);
+  }
 
   FreePool (Buf);
 

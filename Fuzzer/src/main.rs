@@ -419,6 +419,11 @@ fn main() {
             let buf = &target[..];
             let len = core::cmp::min(buf.len(), cap);
             unsafe {
+                // The v1 EFI_MM_COMMUNICATE_HEADER MessageLength field sits 8 bytes
+                // before the Data region (HeaderGuid[16] + MessageLength[8] = Data).
+                // Set it to the real input length so the handler sees
+                // CommBufferSize == len (no 0x1000 padding) - same format as MmSend.
+                let _ = qemu.write_mem(payload_addr - 8, &(len as u64).to_le_bytes());
                 let _ = qemu.write_mem(payload_addr, &buf[..len]);
                 let kind = match qemu.run() {
                     Ok(QemuExitReason::SyncExit) => {
