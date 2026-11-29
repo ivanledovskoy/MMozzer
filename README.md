@@ -94,16 +94,18 @@ qemu-img create -f qcow2 dummy.qcow2 32M
 mkdir -p logs corpus crashes && head -c 64 /dev/zero > corpus/seed
 ```
 
-# Run QEMU
+# Run QEMU (without fuzz)
 ```
-"$MMOZZER/qemu-libafl-bridge/build/qemu-system-aarch64" -M sbsa-ref -m 2048 -smp 2 \
-  -drive if=pflash,format=raw,file="$MMOZZER/out/SBSA_FLASH0.fd" \
-  -drive if=pflash,format=raw,file="$MMOZZER/out/SBSA_FLASH1.fd" \
-  -drive if=none,id=esp,format=raw,file=fat:rw:"$MMOZZER/out/esp" \
+MM_BOOT_ONLY=1 ../target/release/mm_fuzz \
+  -L ../target/release/qemu-libafl-bridge/pc-bios \
+  -icount shift=auto,align=off,sleep=off \
+  -machine sbsa-ref -m 512 -smp 1 \
+  -drive if=pflash,format=raw,file=/home/ivanl/Documents/labs/Diplom/stand/REMOTE/MMozzer/out/SBSA_FLASH0.fd \
+  -drive if=pflash,format=raw,file=/home/ivanl/Documents/labs/Diplom/stand/REMOTE/MMozzer/out/SBSA_FLASH1.fd \
+  -drive if=none,id=esp,format=raw,file=esp_boot.img \
   -device ide-hd,drive=esp,bus=ide.0 \
-  -serial mon:stdio \
-  -serial file:"$MMOZZER/out/uart1_secure.log" \
-  -serial file:"$MMOZZER/out/uart2_stmm.log" \
+  -drive if=none,format=qcow2,file=dummy.qcow2 \
+  -serial mon:stdio -serial null -serial file:logs/boot_uart2.log \
   -nographic
 ```
 

@@ -248,6 +248,41 @@ fn main() {
         // save replay passes (optional). With no MM_CALIBRATE there are no LOAD_*
         // exits and we go straight to START_VIRT.
         let qemu = emu.qemu();
+
+        // ---- Interactive boot (no fuzzing) -------------------------------------
+        // MM_BOOT_ONLY=1: run the firmware through libafl-qemu but never snapshot
+        // or fuzz. We just consume the MM_CALIBRATE backdoor sync-exits (so boot
+        // proceeds) and otherwise let QEMU run freely - once UEFI reaches the
+        // Shell there are no more sync-exits, so qemu.run() keeps the vcpu alive
+        // and the serial console is fully interactive. Point a -serial at a pty or
+        // mon:stdio for a console (or at a file just to watch the boot log).
+        if env::var("MM_BOOT_ONLY").is_ok() {
+            eprintln!("MM_BOOT_ONLY: booting to console, no fuzzing (Ctrl-A x / kill to quit)");
+            loop {
+                match unsafe { qemu.run() } {
+                    Ok(QemuExitReason::SyncExit) => {
+                        let cmd = qemu.read_reg(Regs::X0).unwrap_or(0) as u64;
+                        let a1  = qemu.read_reg(Regs::X1).unwrap_or(0) as u64;
+                        if cmd == CMD_LOAD_POST {
+                            let g = read_guid(qemu, a1 as GuestAddr);
+                            println!("MODLOAD: loaded {}", guid_str(&g));
+                        }
+                        // Pass through LOAD_PRE / START_VIRT / CRASH / etc. and keep booting.
+                    }
+                    Ok(QemuExitReason::End(r)) => {
+                        println!("MM_BOOT_ONLY: guest ended: {r:?}");
+                        break;
+                    }
+                    Ok(_) => { /* breakpoint/timeout: keep running */ }
+                    Err(e) => {
+                        eprintln!("MM_BOOT_ONLY: qemu.run error: {e:?}");
+                        break;
+                    }
+                }
+            }
+            return Ok(());
+        }
+
         let boot_to: i64 = env::var("MODLOAD_TIMEOUT")
             .ok()
             .and_then(|s| s.parse().ok())
