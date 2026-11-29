@@ -4,12 +4,14 @@
   Registers an MMI handler on a dedicated "backdoor" GUID. When the Non-secure
   world sends an MM_COMMUNICATE (SMC) to that GUID, the MM core routes the
   message here and passes CommBuffer = the message payload (the Data[] that
-  follows EFI_MM_COMMUNICATE_HEADER). This handler branches 256 ways on the
-  first payload byte, each branch a distinct basic block (unique DEBUG string).
+  follows EFI_MM_COMMUNICATE_HEADER) and CommBufferSize = the message length.
+  This handler branches 256 ways on the message SIZE (CommBufferSize), each
+  branch a distinct basic block (unique DEBUG string).
 
   Purpose: prove the LibAFL-QEMU fuzzer collects edge coverage from inside the
-  Secure world - the fuzzer mutates CommBuffer[0], every new value takes a new
-  secure-world branch, and the corpus grows accordingly.
+  Secure world - the fuzzer varies the generated buffer size, every new size
+  takes a new secure-world branch, and the corpus grows accordingly. Sizes 8 and
+  9 deliberately fault (wild write / heap OOB read) to exercise crash detection.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -34,7 +36,9 @@ STATIC CONST EFI_GUID  mBackdoorGuid = {
 STATIC volatile UINT32  mBackdoorSink;
 
 /**
-  MMI handler: 256-way branch on the first payload byte (CommBuffer[0]).
+  MMI handler: 256-way branch on the message size (CommBufferSize), not on the
+  buffer content. So the fuzzer drives the branch by the GENERATED buffer size;
+  e.g. a size-8 buffer takes case 0x08, a size-9 buffer takes case 0x09.
 **/
 STATIC
 EFI_STATUS
@@ -46,17 +50,17 @@ BackdoorHandler (
   IN OUT UINTN   *CommBufferSize  OPTIONAL
   )
 {
-  UINT8  b;
+  UINTN  Size;
 
-  if ((CommBuffer == NULL) || (CommBufferSize == NULL) || (*CommBufferSize < 1)) {
+  if (CommBufferSize == NULL) {
     return EFI_SUCCESS;
   }
 
-  b = ((UINT8 *)CommBuffer)[0];
+  Size = *CommBufferSize;   // branch on the generated buffer size, not its content
 
   UINT32* dead_ptr = (UINT32*)0xdeadbeef;
 
-  switch (b) {
+  switch (Size) {
     case 0x00: mBackdoorSink = 0xB000u; DEBUG ((DEBUG_INFO, "BKDR: branch 0x00\n")); break;
     case 0x01: mBackdoorSink = 0xB001u; DEBUG ((DEBUG_INFO, "BKDR: branch 0x01\n")); break;
     case 0x02: mBackdoorSink = 0xB002u; DEBUG ((DEBUG_INFO, "BKDR: branch 0x02\n")); break;

@@ -65,7 +65,7 @@ cd "$MMOZZER/edk2" && set +u && source edksetup.sh BaseTools && cd "$WORKSPACE"
 build -a AARCH64 -t GCC -b DEBUG -n "$(nproc)" -p Applications/Apps.dsc
 
 mkdir -p "$MMOZZER/out/esp"
-cp "$WORKSPACE/Build/Apps/DEBUG_GCC/AARCH64/VarTest.efi" "$MMOZZER/out/esp/"
+cp "$WORKSPACE/Build/Apps/DEBUG_GCC/AARCH64/*.efi" "$MMOZZER/out/esp/"
 ```
 
 # libafl-qemu (now unused)
@@ -84,6 +84,8 @@ export LIBAFL_QEMU_DIR="$MMOZZER/qemu-libafl-bridge"
 cd "$MMOZZER/Fuzzer"
 cargo build --release
 
+cd "$MMOZZER/Fuzzer"
+rm -rf "$MMOZZER/Fuzzer/run"
 mkdir -p "$MMOZZER/Fuzzer/run" && cd "$MMOZZER/Fuzzer/run"
 printf '@echo -off\nfs0:\nMmFuzzHarnessLq.efi\n' > startup.nsh
 truncate -s 64M esp.img
@@ -102,7 +104,7 @@ MM_BOOT_ONLY=1 ../target/release/mm_fuzz \
   -machine sbsa-ref -m 512 -smp 1 \
   -drive if=pflash,format=raw,file=/home/ivanl/Documents/labs/Diplom/stand/REMOTE/MMozzer/out/SBSA_FLASH0.fd \
   -drive if=pflash,format=raw,file=/home/ivanl/Documents/labs/Diplom/stand/REMOTE/MMozzer/out/SBSA_FLASH1.fd \
-  -drive if=none,id=esp,format=raw,file=esp_boot.img \
+  -drive if=none,id=esp,format=raw,file=esp.img \
   -device ide-hd,drive=esp,bus=ide.0 \
   -drive if=none,format=qcow2,file=dummy.qcow2 \
   -serial mon:stdio -serial null -serial file:logs/boot_uart2.log \

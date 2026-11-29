@@ -266,6 +266,9 @@ fn main() {
                         if cmd == CMD_LOAD_POST {
                             let g = read_guid(qemu, a1 as GuestAddr);
                             println!("MODLOAD: loaded {}", guid_str(&g));
+                        } else if cmd == CMD_CRASH {
+                            let far = qemu.read_reg(Regs::X2).unwrap_or(0) as u64;
+                            println!("MM_BOOT_ONLY: CRASH pc={a1:#x} fault_addr={far:#x}");
                         }
                         // Pass through LOAD_PRE / START_VIRT / CRASH / etc. and keep booting.
                     }
