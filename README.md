@@ -17,7 +17,7 @@ $MMOZZER/scripts/gen_closed_mm_fdf.sh
 printf '\x06\x08' > closed_mm/closed_mm_true.depex
 ```
 
-# Build standalone MM
+# Build standalone MM (-D DISABLE_HEAP_GUARD=1 for debug)
 
 ```
 make -C "$MMOZZER/edk2/BaseTools" -j"$(nproc)"
@@ -105,7 +105,7 @@ MM_BOOT_ONLY=1 ../target/release/mm_fuzz \
   -device ide-hd,drive=esp,bus=ide.0 \
   -drive if=none,format=qcow2,file=dummy.qcow2 \
   -serial mon:stdio -serial null -serial file:logs/boot_uart2.log \
-  -nographic
+  -nographic -snapshot -S
 ```
 
 # Run apps (UEFI shell)
