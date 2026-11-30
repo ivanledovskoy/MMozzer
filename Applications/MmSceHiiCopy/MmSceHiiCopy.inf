@@ -1,0 +1,27 @@
+## @file
+#  EFI port of the /dev/mm_smi client exercising SceHiiInterfaceMm's
+#  CopyFromNs (6FE9225E-...) and CopyToNs (2A7ADC98-...) handlers over MM_COMMUNICATE.
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = MmSceHiiCopy
+  FILE_GUID                      = 1D7F3A28-6C94-4E05-B83A-2F5C9E1D6A07
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 0.1
+  ENTRY_POINT                    = UefiMain
+
+[Sources]
+  MmSceHiiCopy.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseMemoryLib
+  MemoryAllocationLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+
+[Protocols]
+  gEfiMmCommunication2ProtocolGuid

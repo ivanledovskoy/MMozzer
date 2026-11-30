@@ -13,7 +13,6 @@
   MdePkg/MdePkg.dec
 
 [LibraryClasses]
-  BaseLib
   BaseMemoryLib
   MemoryAllocationLib
   UefiApplicationEntryPoint
@@ -22,4 +21,3 @@
 
 [Protocols]
   gEfiMmCommunication2ProtocolGuid
-  gEfiShellParametersProtocolGuid

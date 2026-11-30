@@ -1,51 +1,52 @@
 /** @file
-  MmPoke - send ONE MM_COMMUNICATE (SMC) to the vendor RuntimeFlash2ThruMm
-  handler (32B8B022-2C86-4326-9396-5D8B4B9E7BFE) with a VALID, constant
-  COMM_BUFFER_FLASH, so execution passes all of ChildSwSmiHandler's checks and
-  reaches gFunctionsTable[Index](Data, CommBuffer).
+  MmPoke - send ONE MM_COMMUNICATE (SMC) carrying a hardcoded buffer:
+  POKE_SIZE bytes all set to POKE_FILL, to POKE_GUID. Edit the three defines
+  below to change it. Currently: 0x200 bytes of 0xAB to the vendor
+  RuntimeFlash2ThruMm handler (needs CLOSED_MM=TRUE firmware).
 
-  Handler contract (from reversing ChildSwSmiHandler), CommBuffer = payload:
-    off 0  OutputDataSize : must == CommBufferSize - 32
-    off 8  Command        : must be <= 2
-    off 16 Status         : must == 0xFFFFFFFFFFFFFFFF
-    off 24 Index          : must be <= 17  -> selects gFunctionsTable[Index]
-    off 32 Data[]         : passed to the sub-handler
-
-  Default Index = 10. Override on the command line:  MmPoke.efi 13
+  No padding: MessageLength == POKE_SIZE, so the handler sees
+  CommBufferSize == POKE_SIZE (same convention as MmSend / the fuzzer).
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include <Uefi.h>
 #include <Protocol/MmCommunication2.h>
-#include <Protocol/ShellParameters.h>
-#include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 
-#define MM_HDR_SIZE       (OFFSET_OF (EFI_MM_COMMUNICATE_HEADER, Data))
-#define FLASH_DATA_SIZE   0x20                              // Data[] bytes
-#define FLASH_DATA_PAT    0xAB                              // constant Data fill
-#define POKE_PAYLOAD      (32 + FLASH_DATA_SIZE)            // = MessageLength
-#define POKE_BUF          (MM_HDR_SIZE + POKE_PAYLOAD)
-#define DEFAULT_INDEX     0
+#define MM_HDR_SIZE  (OFFSET_OF (EFI_MM_COMMUNICATE_HEADER, Data))
 
-// Vendor RuntimeFlash2ThruMm handler GUID (needs CLOSED_MM=TRUE firmware).
-STATIC EFI_GUID  mTargetGuid = {
+// ---- hardcoded request (edit here) ----
+#define POKE_SIZE    0x200    // message size in bytes
+#define POKE_FILL    0xAB     // byte value the whole buffer is filled with
+// Target handler GUID: vendor RuntimeFlash2ThruMm (CLOSED_MM=TRUE firmware).
+STATIC CONST EFI_GUID  mTargetGuid = {
   0x32B8B022, 0x2C86, 0x4326, { 0x93, 0x96, 0x5D, 0x8B, 0x4B, 0x9E, 0x7B, 0xFE }
 };
 
-#pragma pack(1)
-typedef struct {
-  UINT64    OutputDataSize;            // off 0
-  UINT64    Command;                   // off 8
-  UINT64    Status;                    // off 16
-  UINT64    Index;                     // off 24
-  UINT8     Data[FLASH_DATA_SIZE];     // off 32
-} COMM_BUFFER_FLASH;
-#pragma pack()
+STATIC
+VOID
+HexDump (
+  IN CONST UINT8  *P,
+  IN UINTN        Len
+  )
+{
+  UINTN  i;
+
+  for (i = 0; i < Len; i++) {
+    Print (L"%02x ", P[i]);
+    if ((i & 0xF) == 0xF) {
+      Print (L"\n");
+    }
+  }
+
+  if ((Len & 0xF) != 0) {
+    Print (L"\n");
+  }
+}
 
 EFI_STATUS
 EFIAPI
@@ -57,18 +58,9 @@ UefiMain (
   EFI_STATUS                      Status;
   EFI_MM_COMMUNICATION2_PROTOCOL  *MmComm;
   EFI_MM_COMMUNICATE_HEADER       *Hdr;
-  COMM_BUFFER_FLASH               *Fb;
-  EFI_SHELL_PARAMETERS_PROTOCOL   *Sp;
   UINT8                           *Buf;
+  UINT8                           *Data;
   UINTN                           CommSize;
-  UINT64                          Index;
-
-  Index = DEFAULT_INDEX;
-  if (!EFI_ERROR (gBS->HandleProtocol (ImageHandle, &gEfiShellParametersProtocolGuid, (VOID **)&Sp)) &&
-      (Sp->Argc >= 2))
-  {
-    Index = (UINT64)StrDecimalToUintn (Sp->Argv[1]);
-  }
 
   Status = gBS->LocateProtocol (&gEfiMmCommunication2ProtocolGuid, NULL, (VOID **)&MmComm);
   if (EFI_ERROR (Status)) {
@@ -76,38 +68,26 @@ UefiMain (
     return Status;
   }
 
-  Buf = AllocateZeroPool (POKE_BUF);
+  Buf = AllocateZeroPool (MM_HDR_SIZE + POKE_SIZE);
   if (Buf == NULL) {
     return EFI_OUT_OF_RESOURCES;
   }
 
-  // MM routing header.
   Hdr = (EFI_MM_COMMUNICATE_HEADER *)Buf;
   CopyGuid (&Hdr->HeaderGuid, &mTargetGuid);
-  Hdr->MessageLength = POKE_PAYLOAD;              // = CommBufferSize at the handler
+  Hdr->MessageLength = POKE_SIZE;             // no padding -> CommBufferSize == POKE_SIZE
+  Data               = Buf + MM_HDR_SIZE;
+  SetMem (Data, POKE_SIZE, POKE_FILL);
+  CommSize = MM_HDR_SIZE + POKE_SIZE;
 
-  // Valid COMM_BUFFER_FLASH that passes ChildSwSmiHandler's 4 checks.
-  Fb                 = (COMM_BUFFER_FLASH *)(Buf + MM_HDR_SIZE);
-  Fb->OutputDataSize = POKE_PAYLOAD - 32;        // == CommBufferSize - 32
-  Fb->Command        = 0;                         // <= 2
-  Fb->Status         = 0xFFFFFFFFFFFFFFFFULL;     // required sentinel
-  Fb->Index          = Index;                     // <= 17 -> gFunctionsTable[Index]
-  SetMem (Fb->Data, FLASH_DATA_SIZE, FLASH_DATA_PAT);
-
-  CommSize = POKE_BUF;
-
-  Print (
-    L"MMPOKE: -> %g  Command=0 Index=%lu OutputDataSize=0x%x Data=0x%02x*%u\n",
-    &mTargetGuid,
-    Index,
-    (UINT32)(POKE_PAYLOAD - 32),
-    (UINT32)FLASH_DATA_PAT,
-    (UINT32)FLASH_DATA_SIZE
-    );
-  Print (L"MMPOKE: CommBuffer=0x%lx MessageLength=0x%x\n", (UINT64)(UINTN)Buf, (UINT32)POKE_PAYLOAD);
+  Print (L"MMPOKE: -> %g  size=0x%x fill=0x%02x\n", &mTargetGuid, (UINT32)POKE_SIZE, (UINT32)POKE_FILL);
 
   Status = MmComm->Communicate (MmComm, Buf, Buf, &CommSize);
 
-  Print (L"MMPOKE: Communicate = %r  (Status field now = 0x%lx)\n", Status, Fb->Status);
+  Print (L"MMPOKE: Communicate = %r\n", Status);
+  Print (L"MMPOKE: response Data[0..64]:\n");
+  HexDump (Data, (POKE_SIZE < 64) ? POKE_SIZE : 64);
+
+  FreePool (Buf);
   return Status;
 }

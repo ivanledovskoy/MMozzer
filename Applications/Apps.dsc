@@ -35,3 +35,4 @@
   Applications/MmFuzzHarnessLq/MmFuzzHarnessLq.inf
   Applications/MmSend/MmSend.inf
   Applications/MmPoke/MmPoke.inf
+  Applications/MmSceHiiCopy/MmSceHiiCopy.inf
