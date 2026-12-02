@@ -25,6 +25,7 @@ DEPEX="closed_mm/closed_mm_true.depex"
     printf '\nFILE MM_STANDALONE = %s {\n' "$guid"
     printf '  SECTION SMM_DEPEX = %s\n' "$DEPEX"
     printf '  SECTION PE32 = closed_mm/modules/%s\n' "$file"
+    echo "  SECTION RAW = closed_mm/origin.txt"
     printf '  SECTION UI = "%s"\n' "$name"
     printf '}\n'
   done < "$MANIFEST"
